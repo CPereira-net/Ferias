@@ -1,0 +1,344 @@
+<!DOCTYPE html>
+<html lang="pt">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+<title>Mapa de Férias</title>
+
+<script src="https://cdn.jsdelivr.net/npm/xlsx/dist/xlsx.full.min.js"></script>
+
+<style>
+body { font-family: "Segoe UI", sans-serif; margin:0; background:#f5f7fb; }
+
+.header {
+  background:#1e293b;
+  color:white;
+  padding:15px;
+  text-align:center;
+  font-size:26px;
+  font-weight:bold;
+}
+
+.stats {
+  display:flex;
+  gap:10px;
+  padding:15px;
+  flex-wrap:wrap;
+}
+
+.card {
+  flex:1;
+  min-width:120px;
+  background:white;
+  border-radius:12px;
+  padding:15px;
+  box-shadow:0 4px 10px rgba(0,0,0,0.08);
+  text-align:center;
+}
+
+.card b { font-size:20px; }
+
+.controls { padding:15px; text-align:center; }
+
+.calendar {
+  display:grid;
+  grid-template-columns:repeat(3,1fr);
+  gap:12px;
+  padding:15px;
+}
+
+.month {
+  background:white;
+  border-radius:12px;
+  padding:10px;
+  box-shadow:0 3px 8px rgba(0,0,0,0.08);
+}
+
+.days {
+  display:grid;
+  grid-template-columns:repeat(7,1fr);
+  gap:4px;
+}
+
+.day {
+  background:#f9fafb;
+  border-radius:6px;
+  padding:6px;
+  text-align:center;
+  cursor:pointer;
+}
+
+.day:hover { background:#e0f2fe; }
+
+.day-number { font-weight:bold; }
+.green { color:#16a34a; }
+.red { color:#dc2626; }
+
+.modal {
+  display:none;
+  position:fixed;
+  top:5%;
+  left:5%;
+  width:90%;
+  max-height:85%;
+  overflow:auto;
+  background:white;
+  border-radius:12px;
+  padding:15px;
+  box-shadow:0 10px 30px rgba(0,0,0,0.3);
+}
+
+.group h4 {
+  background:#e2e8f0;
+  padding:8px;
+  border-radius:6px;
+  cursor:pointer;
+  margin-top:8px;
+}
+
+.hidden { display:none; }
+
+@media (max-width:768px){
+  .calendar { grid-template-columns:1fr; }
+}
+</style>
+</head>
+
+<body>
+
+<div class="header">Mapa de Férias 2026</div>
+
+<div class="stats">
+  <div class="card">Total<br><b id="total"></b></div>
+  <div class="card">Assistência<br><b id="assist"></b></div>
+  <div class="card">Peças<br><b id="pecas"></b></div>
+</div>
+
+<div class="controls">
+<input type="file" id="fileInput"><br><br>
+<select id="filter" multiple size="5"></select>
+</div>
+
+<div class="calendar" id="calendar"></div>
+
+<div class="modal" id="modal">
+<button onclick="closeModal()">Fechar</button>
+<div id="modalContent"></div>
+</div>
+
+<script>
+
+let colaboradores = [];
+let dias = [];
+let chefias = [];
+
+document.getElementById('fileInput').addEventListener('change', handleFile);
+
+// ✅ leitura ficheiro
+function handleFile(e){
+
+  const file = e.target.files[0];
+  if(!file) return;
+
+  const reader = new FileReader();
+
+  reader.onload = function(evt){
+
+    let data = evt.target.result;
+    let wb;
+
+    try {
+      wb = XLSX.read(data, { type: "binary" });
+    } catch {
+      const bytes = new Uint8Array(data);
+      wb = XLSX.read(bytes, { type: "array" });
+    }
+
+    const ws = wb.Sheets[wb.SheetNames[0]];
+    const json = XLSX.utils.sheet_to_json(ws, {header:1});
+
+    processData(json);
+  };
+
+  reader.readAsBinaryString(file);
+}
+
+function processData(data){
+  const header = data[26];
+  dias = header.slice(6);
+
+  colaboradores = [];
+
+  for(let i=27;i<data.length;i++){
+    const l = data[i];
+    if(!l || !l[1]) continue;
+
+    colaboradores.push({
+      chefia:l[1],
+      dep:l[3],
+      nome:l[5],
+      dias:l.slice(6)
+    });
+  }
+
+  chefias = [...new Set(colaboradores.map(c=>c.chefia))]
+    .sort((a,b)=>a.localeCompare(b));
+
+  loadFilters();
+  loadTotals();
+  renderCalendar();
+}
+
+function loadFilters(){
+  filter.innerHTML='';
+
+  chefias.forEach(c=>{
+    const o=document.createElement('option');
+    o.value=c;
+    o.text=c;
+    filter.appendChild(o);
+  });
+
+  filter.onchange=renderCalendar;
+}
+
+function loadTotals(){
+  total.innerText = colaboradores.length;
+  assist.innerText = colaboradores.filter(c=>c.dep==="Assistência").length;
+  pecas.innerText = colaboradores.filter(c=>c.dep==="Peças").length;
+}
+
+function renderCalendar(){
+
+  const selected=[...filter.selectedOptions].map(o=>o.value);
+  calendar.innerHTML="";
+
+  const meses=["Jan","Fev","Mar","Abr","Mai","Jun","Jul","Ago","Set","Out","Nov","Dez"];
+
+  meses.forEach(m=>{
+    const div=document.createElement('div');
+    div.className="month";
+    div.innerHTML=`<h3>${m}</h3>`;
+
+    const grid=document.createElement('div');
+    grid.className="days";
+
+    dias.forEach((d,i)=>{
+
+      if(!d || !d.startsWith(m)) return;
+
+      let disp=0,indis=0,lista=[];
+
+      colaboradores.forEach(c=>{
+        if(selected.length && !selected.includes(c.chefia)) return;
+
+        if(!c.dias[i]) disp++;
+        else{
+          indis++;
+          lista.push(c);
+        }
+      });
+
+      const day=document.createElement('div');
+      day.className="day";
+
+      day.innerHTML=`
+        <div class="day-number">${d.split("-")[1]}</div>
+        <div><span class="green">${disp}</span> / <span class="red">${indis}</span></div>
+      `;
+
+      day.onclick=()=>openModal(lista, i);
+      grid.appendChild(day);
+    });
+
+    div.appendChild(grid);
+    calendar.appendChild(div);
+  });
+}
+
+// ✅ MODAL COM CORES POR MOTIVO
+function openModal(lista, diaIndex){
+
+  modalContent.innerHTML="";
+
+  const cores = {
+    "Férias": "#3b82f6",
+    "Baixa": "#ef4444",
+    "Falta": "#f59e0b",
+    "Licença": "#8b5cf6"
+  };
+
+  function getCor(motivo){
+    return cores[motivo] || "#64748b";
+  }
+
+  // ✅ legenda
+  const legenda = document.createElement("div");
+  legenda.style.marginBottom = "10px";
+
+  Object.keys(cores).forEach(m => {
+    const item = document.createElement("span");
+    item.style.marginRight = "12px";
+    item.innerHTML = `⬤ <span style="color:${cores[m]}">${m}</span>`;
+    legenda.appendChild(item);
+  });
+
+  modalContent.appendChild(legenda);
+
+  const grouped = {};
+
+  lista.forEach(c=>{
+    if(!grouped[c.chefia]) grouped[c.chefia]=[];
+    grouped[c.chefia].push(c);
+  });
+
+  Object.keys(grouped)
+    .sort((a,b)=>a.localeCompare(b))
+    .forEach(chef=>{
+
+      const div=document.createElement('div');
+
+      const header=document.createElement('h4');
+      header.innerText = "+ " + chef + " ("+grouped[chef].length+")";
+
+      const list=document.createElement('div');
+      list.className="hidden";
+
+      grouped[chef]
+        .sort((a,b)=>a.nome.localeCompare(b.nome))
+        .forEach(c=>{
+
+          const motivo = c.dias[diaIndex] || "";
+
+          const p=document.createElement('div');
+          p.innerText = c.nome + " - " + motivo;
+          p.style.color = getCor(motivo);
+
+          list.appendChild(p);
+        });
+
+      header.onclick=()=>{
+        list.classList.toggle("hidden");
+        header.innerText =
+          (list.classList.contains("hidden") ? "+ " : "- ")
+          + chef + " ("+grouped[chef].length+")";
+      };
+
+      div.appendChild(header);
+      div.appendChild(list);
+
+      modalContent.appendChild(div);
+    });
+
+  modal.style.display="block";
+}
+
+function closeModal(){
+  modal.style.display="none";
+}
+
+</script>
+
+</body>
+</html>
